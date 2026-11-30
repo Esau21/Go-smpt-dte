@@ -17,6 +17,10 @@ services:
       - OUTLOOK_CLIENT_ID=${OUTLOOK_CLIENT_ID-}
       - OUTLOOK_CLIENT_SECRET=${OUTLOOK_CLIENT_SECRET-}
       - OUTLOOK_TENANT=${OUTLOOK_TENANT-}
+      # Solo si MAIL_PROVIDER incluye YAHOO (ver .env.example)
+      - YAHOO_CLIENT_ID=${YAHOO_CLIENT_ID-}
+      - YAHOO_CLIENT_SECRET=${YAHOO_CLIENT_SECRET-}
+      - YAHOO_REDIRECT_URL=${YAHOO_REDIRECT_URL-}
       # Bucket donde se guarda todo: facturas, notas y archivos
       - FILES_BUCKET=${FILES_BUCKET:-bookeep-archivos}
       # En local el bucket es un emulador. En producción, deja esta variable

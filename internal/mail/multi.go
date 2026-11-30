@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strings"
 
+	mail_imap "github.com/Esau21/Go-smpt-dte/internal/mail/imap"
 	mail_outlook "github.com/Esau21/Go-smpt-dte/internal/mail/outlook"
 	"github.com/Esau21/Go-smpt-dte/internal/mailbox"
 	"github.com/Esau21/Go-smpt-dte/internal/validations"
@@ -43,8 +44,11 @@ func (m *multi) Login(c *gin.Context) {
 // Callback recibe el regreso del login; cada proveedor tiene su propia ruta.
 func (m *multi) Callback(c *gin.Context) {
 	name := "gmail"
-	if strings.HasSuffix(c.FullPath(), mail_outlook.CallbackPath) {
+	switch {
+	case strings.HasSuffix(c.FullPath(), mail_outlook.CallbackPath):
 		name = "outlook"
+	case strings.HasSuffix(c.FullPath(), mail_imap.YahooCallbackPath):
+		name = "yahoo"
 	}
 	p, ok := m.providers[name]
 	if !ok {
@@ -68,6 +72,22 @@ type discard struct{ gin.ResponseWriter }
 func (discard) WriteHeader(int)           {}
 func (discard) WriteHeaderNow()           {}
 func (discard) Write([]byte) (int, error) { return 0, nil }
+
+// PasswordLogin inicia sesión con correo y contraseña (IMAP). Igual que al
+// volver de Google o Microsoft, se cierra la sesión que hubiera con otro.
+func (m *multi) PasswordLogin(c *gin.Context) {
+	p, ok := m.providers["imap"].(PasswordLogin)
+	if !ok {
+		validations.Fail(c, 404, "unknown_provider")
+		return
+	}
+	for name, q := range m.providers {
+		if name != "imap" && q.HasSession(c) {
+			q.Logout(&gin.Context{Request: c.Request, Writer: discard{c.Writer}})
+		}
+	}
+	p.PasswordLogin(c)
+}
 
 func (m *multi) Logout(c *gin.Context) {
 	for _, p := range m.providers {

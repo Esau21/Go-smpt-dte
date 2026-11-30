@@ -100,3 +100,37 @@ func TestMulti(t *testing.T) {
 		t.Errorf("cerrar sesión: %d, llamadas %v %v, cookies %v", w.Code, gmail.calls, outlook.calls, w.Header().Values("Set-Cookie"))
 	}
 }
+
+// fakeIMAP además permite entrar con correo y contraseña.
+type fakeIMAP struct{ *fake }
+
+func (f fakeIMAP) PasswordLogin(c *gin.Context) { c.String(200, "password "+f.name) }
+
+func TestMultiPasswordLogin(t *testing.T) {
+	gmail, imapFake := &fake{name: "gmail"}, &fake{name: "imap"}
+	m := &multi{
+		names:     []string{"gmail", "imap"},
+		providers: map[string]provider{"gmail": gmail, "imap": fakeIMAP{imapFake}},
+	}
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.POST("/imap/session", m.PasswordLogin)
+
+	req := httptest.NewRequest("POST", "/imap/session", nil)
+	req.AddCookie(&http.Cookie{Name: "gmail", Value: "1"})
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Body.String() != "password imap" || len(gmail.calls) != 1 {
+		t.Errorf("entrar con IMAP debe cerrar la sesión de Gmail: %q %v", w.Body.String(), gmail.calls)
+	}
+
+	// Sin IMAP configurado no hay login con contraseña.
+	only := &multi{names: []string{"gmail"}, providers: map[string]provider{"gmail": gmail}}
+	r = gin.New()
+	r.POST("/imap/session", only.PasswordLogin)
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest("POST", "/imap/session", nil))
+	if w.Code != 404 {
+		t.Errorf("sin IMAP: %d", w.Code)
+	}
+}

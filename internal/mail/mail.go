@@ -2,9 +2,11 @@ package mail
 
 import (
 	"errors"
+	"log"
 	"strings"
 
 	mail_gmail "github.com/Esau21/Go-smpt-dte/internal/mail/gmail"
+	mail_imap "github.com/Esau21/Go-smpt-dte/internal/mail/imap"
 	mail_outlook "github.com/Esau21/Go-smpt-dte/internal/mail/outlook"
 	"github.com/Esau21/Go-smpt-dte/internal/mailbox"
 	"github.com/Esau21/Go-smpt-dte/internal/validations"
@@ -30,8 +32,14 @@ type IMail interface {
 	ErrorStatus(err error) int
 
 	// Providers lista los proveedores con los que se puede iniciar sesión
-	// ("gmail", "outlook"), en el orden en que se ofrecen.
+	// ("gmail", "outlook", "imap"), en el orden en que se ofrecen.
 	Providers() []string
+}
+
+// PasswordLogin lo implementan los proveedores en los que se entra con
+// correo y contraseña (IMAP) en vez de redirigir a otra página.
+type PasswordLogin interface {
+	PasswordLogin(c *gin.Context)
 }
 
 var errNoProvider = errors.New("no mail provider for this request")
@@ -43,7 +51,10 @@ func NewMail(origin, afterlogin string) (IMail, error) {
 		return nil, err
 	}
 
-	// MAIL_PROVIDER admite uno o varios, separados por coma: "GMAIL,OUTLOOK".
+	// MAIL_PROVIDER admite uno o varios, separados por coma:
+	// "GMAIL,OUTLOOK,YAHOO,IMAP". YAHOO es Yahoo con un clic (OAuth); IMAP
+	// cubre Yahoo con contraseña de aplicación, iCloud, AOL, Zoho y cualquier
+	// otro servicio que lo ofrezca.
 	all := &multi{providers: map[string]provider{}}
 	for _, name := range strings.Split(mail, ",") {
 		var (
@@ -56,6 +67,20 @@ func NewMail(origin, afterlogin string) (IMail, error) {
 			p, err = mail_gmail.SetupGmail(origin, afterlogin)
 		case "outlook":
 			p, err = mail_outlook.Setup(origin, afterlogin)
+			if err != nil && len(strings.Split(mail, ",")) > 1 {
+				// Sin la aplicación registrada en Azure, Outlook queda fuera
+				// pero los demás proveedores siguen funcionando.
+				log.Println("Warning: Outlook deshabilitado:", err)
+				continue
+			}
+		case "yahoo":
+			p, err = mail_imap.SetupYahoo(origin, afterlogin)
+			if err != nil && len(strings.Split(mail, ",")) > 1 {
+				log.Println("Warning: Yahoo (OAuth) deshabilitado:", err)
+				continue
+			}
+		case "imap":
+			p = mail_imap.Setup(origin)
 		case "":
 			continue
 		default:
