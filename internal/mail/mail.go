@@ -26,6 +26,8 @@ type IMail interface {
 	FetchDTE(c *gin.Context, id string) (*mailbox.Message, error)
 	FetchAttachment(c *gin.Context, id string, index int) (*mailbox.Attachment, error)
 	ErrorStatus(err error) int
+
+	SyncSource(c *gin.Context) (mailbox.Source, error)
 }
 
 func NewMail(origin, afterlogin string) (IMail, error) {

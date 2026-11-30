@@ -1,9 +1,11 @@
 package domain
 
-import "time"
+import (
+	"time"
+)
 
 type Message struct {
-	Owner    string `bson:"owner" json:"-"`
+	Owner    string `bson:"owner" json:"'-',omitempty"`
 	ID       string `bson:"messageId" json:"id"`
 	ThreadID string `bson:"threadId" json:"threadId"`
 	Provider string `bson:"provider" json:"provider"`
@@ -16,11 +18,19 @@ type Message struct {
 	HTML    string `bson:"html" json:"html"`
 
 	CodigoGeneracion string `bson:"codigoGeneracion" json:"codigoGeneracion"`
-	DTEObjectKey     string `bson:"dteObjectKey" json:"-"`
+	DTE              []byte `bson:"dte" json:"'dte',omitempty"`
+	DTEIndex         int    `bson:"dteIndex" json:"'dteIndex',omitempty"`
+	DTEObjectKey     string `bson:"dteObjectKey" json:"'dteObjectKey',omitempty"`
 
 	Attachments []Attachment       `bson:"attachments" json:"attachments"`
 	Inlines     []InlineAttachment `bson:"inlines" json:"-"`
 
 	ReceivedAt time.Time `bson:"receivedAt" json:"receivedAt"`
-	SyncedAt   time.Time `bson:"syncedAt" json:"syncedAt"`
+	SyncedAt   time.Time `bson:"syncedAt" json:"syncedAt,omitempty"`
+}
+
+func (m *Message) HasDTE() bool {
+	return m != nil &&
+		m.CodigoGeneracion != "" &&
+		len(m.DTE) > 0
 }

@@ -1,19 +1,19 @@
 services:
   # PostgreSQL
-  # postgres:
-  #   image: postgres:17
-  #   container_name: postgres-db
-  #   ports:
-  #     - 5435:5432 
-  #   restart: always
-  #   environment:
-  #     - POSTGRES_DB=${DB_NAME} 
-  #     - POSTGRES_USER=${DB_USER} 
-  #     - POSTGRES_PASSWORD=${DB_PASS} 
-  #   networks:
-  #     - api-postgres
-  #   volumes:
-  #     - postgres_local_data:/var/lib/postgresql/data:Z 
+  postgres:
+    image: postgres:17
+    container_name: postgres-db
+    ports:
+      - 5435:5432 
+    restart: always
+    environment:
+      - POSTGRES_DB=${DB_NAME} 
+      - POSTGRES_USER=${DB_USER} 
+      - POSTGRES_PASSWORD=${DB_PASS} 
+    networks:
+      - api-postgres
+    volumes:
+      - postgres_local_data:/var/lib/postgresql/data:Z 
 
   mongodb:
     image: mongo:8.0

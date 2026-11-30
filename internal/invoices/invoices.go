@@ -42,7 +42,7 @@ type Handlers struct {
 	// Bucket es donde se guardan los archivos de "la nube"; nil si no hay
 	// bucket configurado (entonces quedan en la base de datos).
 	Bucket Files
-	Mail  Mailbox
+	Mail   Mailbox
 }
 
 // syncPage es cuántos correos se revisan por llamada a /sync.
