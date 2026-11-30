@@ -5,10 +5,11 @@ import (
 	"log"
 
 	"github.com/Esau21/Go-smpt-dte/internal/bucket"
+	"github.com/Esau21/Go-smpt-dte/internal/db"
 	"github.com/Esau21/Go-smpt-dte/internal/invoices"
 	"github.com/Esau21/Go-smpt-dte/internal/mail"
-	"github.com/Esau21/Go-smpt-dte/internal/store"
 	"github.com/Esau21/Go-smpt-dte/internal/router"
+	"github.com/Esau21/Go-smpt-dte/internal/store"
 	"github.com/Esau21/Go-smpt-dte/internal/validations"
 )
 
@@ -28,6 +29,12 @@ func runApp(ctx context.Context) error {
 	}
 
 	mail, err := mail.NewMail(origin, afterLogin)
+
+	if err != nil {
+		return err
+	}
+
+	databse, err := db.NewDatabase(ctx)
 
 	if err != nil {
 		return err
@@ -56,6 +63,7 @@ func runApp(ctx context.Context) error {
 		handlers.Bucket = files
 	}
 	r.Invoices = handlers
+	r.Database = databse
 	r.Routes = r.SetupRouter()
 
 	r.Run()

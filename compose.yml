@@ -1,19 +1,32 @@
 services:
   # PostgreSQL
-  postgres:
-    image: postgres:17
-    container_name: postgres-db
-    ports:
-      - 5435:5432 
-    restart: always
+  # postgres:
+  #   image: postgres:17
+  #   container_name: postgres-db
+  #   ports:
+  #     - 5435:5432 
+  #   restart: always
+  #   environment:
+  #     - POSTGRES_DB=${DB_NAME} 
+  #     - POSTGRES_USER=${DB_USER} 
+  #     - POSTGRES_PASSWORD=${DB_PASS} 
+  #   networks:
+  #     - api-postgres
+  #   volumes:
+  #     - postgres_local_data:/var/lib/postgresql/data:Z 
+
+  mongodb:
+    image: mongo:8.0
+    restart: unless-stopped
     environment:
-      - POSTGRES_DB=${DB_NAME} 
-      - POSTGRES_USER=${DB_USER} 
-      - POSTGRES_PASSWORD=${DB_PASS} 
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_USER}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD}
+    ports:
+      - "127.0.0.1:27017:27017"
+    volumes:
+      - mongodb_data:/data/db
     networks:
       - api-postgres
-    volumes:
-      - postgres_local_data:/var/lib/postgresql/data:Z 
 
   # Go API
   smpt-dte:
@@ -36,8 +49,10 @@ services:
       # En local el bucket es un emulador. En producción, deja esta variable
       # vacía en el .env (STORAGE_EMULATOR_HOST=) y da credenciales de Google.
       - STORAGE_EMULATOR_HOST=${STORAGE_EMULATOR_HOST-gcs:4443}
+      - MONGODB_URI=${MONGODB_URI}
+      - DB_NAME=${DB_NAME}
     depends_on:
-      - postgres
+      - mongodb
       - gcs
     restart: always
     ports:
@@ -65,3 +80,4 @@ networks:
 volumes:
   postgres_local_data: {}
   gcs_local_data: {}
+  mongodb_data: {}
