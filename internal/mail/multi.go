@@ -200,3 +200,11 @@ func (m *multi) ErrorStatus(err error) int {
 	}
 	return 502
 }
+
+// SyncSource devuelve el buzón del proveedor con sesión, para sincronizar.
+func (m *multi) SyncSource(c *gin.Context) (mailbox.Source, error) {
+	if p := m.quiet(c); p != nil {
+		return p.SyncSource(c)
+	}
+	return nil, errNoProvider
+}

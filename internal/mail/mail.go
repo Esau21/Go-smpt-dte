@@ -34,6 +34,9 @@ type IMail interface {
 	// Providers lista los proveedores con los que se puede iniciar sesión
 	// ("gmail", "outlook", "imap"), en el orden en que se ofrecen.
 	Providers() []string
+
+	// SyncSource da acceso al buzón para la sincronización con MongoDB.
+	SyncSource(c *gin.Context) (mailbox.Source, error)
 }
 
 // PasswordLogin lo implementan los proveedores en los que se entra con
