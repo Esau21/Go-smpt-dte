@@ -4,8 +4,10 @@ import (
 	"log"
 	"strings"
 
+	"github.com/Esau21/Go-smpt-dte/internal/db"
 	"github.com/Esau21/Go-smpt-dte/internal/invoices"
 	"github.com/Esau21/Go-smpt-dte/internal/mail"
+	"github.com/Esau21/Go-smpt-dte/internal/sync"
 	"github.com/Esau21/Go-smpt-dte/internal/validations"
 	"github.com/gin-gonic/gin"
 )
@@ -15,6 +17,8 @@ type Routes struct {
 	Mail   mail.IMail
 	// Invoices son las facturas y los archivos guardados en el bucket.
 	Invoices *invoices.Handlers
+	Database db.IDatabase
+	Sync     *sync.Handlers
 }
 
 func (r *Routes) SetupRouter() *gin.Engine {

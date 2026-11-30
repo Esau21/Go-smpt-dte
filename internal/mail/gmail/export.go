@@ -2,8 +2,11 @@ package mail_gmail
 
 import (
 	"mime"
+	netmail "net/mail"
 	"strings"
+	"time"
 
+	"github.com/Esau21/Go-smpt-dte/internal/domain"
 	"github.com/Esau21/Go-smpt-dte/internal/validations"
 	"github.com/gin-gonic/gin"
 	"github.com/jhillyerd/enmime/v2"
@@ -64,4 +67,31 @@ func (gc *GmailClient) HasSession(c *gin.Context) bool {
 // Providers lista los proveedores con los que se puede iniciar sesión.
 func (*GmailClient) Providers() []string {
 	return []string{"gmail"}
+}
+
+// MessageFromEnvelope convierte un correo ya descargado en el mensaje que
+// guarda la sincronización, igual que con Gmail, para que los demás
+// proveedores (Outlook, IMAP, Yahoo) sincronicen de la misma forma.
+func MessageFromEnvelope(id, threadID, provider string, envelope *enmime.Envelope) *domain.Message {
+	received, err := netmail.ParseDate(envelope.GetHeader("Date"))
+	if err != nil {
+		received = time.Time{}
+	}
+	result := &domain.Message{
+		ID:          id,
+		ThreadID:    threadID,
+		Provider:    provider,
+		From:        envelope.GetHeader("From"),
+		To:          envelope.GetHeader("To"),
+		Subject:     envelope.GetHeader("Subject"),
+		Date:        envelope.GetHeader("Date"),
+		Text:        envelope.Text,
+		HTML:        envelope.HTML,
+		ReceivedAt:  received.UTC(),
+		DTEIndex:    -1,
+		Attachments: extractAttachments(envelope),
+		Inlines:     extractInlines(envelope),
+	}
+	extractDTE(result)
+	return result
 }

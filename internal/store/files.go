@@ -1,161 +1,228 @@
 package store
 
 import (
-	"cmp"
 	"context"
 	"errors"
-	"slices"
-	"strings"
 	"time"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
-// SaveFile registra un archivo que ya se subió al bucket (en `f.Path`).
-// Guardar dos veces el mismo adjunto de un correo reemplaza el registro en
-// vez de duplicarlo.
-func (s *Store) SaveFile(ctx context.Context, account string, f SavedFile) (SavedFile, error) {
-	err := s.update(ctx, account, func(doc *document) error {
-		f.CreatedAt = time.Now().UTC()
-		i := slices.IndexFunc(doc.Files, func(old SavedFile) bool {
-			return old.MessageID == f.MessageID && old.Filename == f.Filename
-		})
-		if i >= 0 {
-			f.ID = doc.Files[i].ID
-			doc.Files[i] = f
-			return nil
-		}
-		f.ID = doc.NextFileID
-		doc.NextFileID++
-		doc.Files = append(doc.Files, f)
-		return nil
-	})
-	return f, err
+type syncedAttachment struct {
+	Index       int    `bson:"index"`
+	Filename    string `bson:"filename"`
+	ContentType string `bson:"contentType"`
+	ObjectKey   string `bson:"objectKey"`
+	Size        int64  `bson:"size"`
 }
 
-// ListFiles devuelve los archivos guardados, ordenados por su ruta (año,
-// mes y emisor) con lo más reciente primero. Si messageID no está vacío,
-// solo los de ese correo.
-func (s *Store) ListFiles(ctx context.Context, account, messageID string) ([]SavedFile, error) {
-	doc, err := s.view(ctx, account)
+type syncedMessage struct {
+	ID          string             `bson:"messageId"`
+	From        string             `bson:"from"`
+	Subject     string             `bson:"subject"`
+	Attachments []syncedAttachment `bson:"attachments"`
+}
+
+// SaveFile registra un adjunto que ya fue sincronizado.
+// No descarga ni vuelve a subir el contenido.
+func (s *Store) SaveFile(
+	ctx context.Context,
+	owner string,
+	messageID string,
+	index int,
+) (SavedFile, error) {
+
+	var file SavedFile
+	var message syncedMessage
+
+	if owner == "" || messageID == "" || index < 0 {
+		return file, errors.New("invalid file identity")
+	}
+
+	err := s.messages.FindOne(
+		ctx,
+		bson.M{
+			"owner":     owner,
+			"messageId": messageID,
+		},
+	).Decode(&message)
+
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return file, ErrNotFound
+	}
+
+	if err != nil {
+		return file, err
+	}
+
+	var attachment *syncedAttachment
+
+	for i := range message.Attachments {
+		if message.Attachments[i].Index == index {
+			attachment = &message.Attachments[i]
+			break
+		}
+	}
+
+	if attachment == nil || attachment.ObjectKey == "" {
+		return file, ErrNotFound
+	}
+
+	filter := bson.M{
+		"owner":     owner,
+		"messageId": messageID,
+		"index":     index,
+	}
+
+	err = s.files.FindOne(ctx, filter).Decode(&file)
+
+	if err == nil {
+		return file, nil
+	}
+
+	if !errors.Is(err, mongo.ErrNoDocuments) {
+		return file, err
+	}
+
+	id, err := s.nextID(ctx, "saved_files")
+
+	if err != nil {
+		return file, err
+	}
+
+	update := bson.M{
+		"$setOnInsert": bson.M{
+			"id":          id,
+			"owner":       owner,
+			"messageId":   messageID,
+			"index":       index,
+			"filename":    attachment.Filename,
+			"contentType": attachment.ContentType,
+			"size":        attachment.Size,
+			"objectKey":   attachment.ObjectKey,
+			"mailFrom":    message.From,
+			"mailSubject": message.Subject,
+			"createdAt":   time.Now().UTC(),
+		},
+	}
+
+	err = s.files.FindOneAndUpdate(
+		ctx,
+		filter,
+		update,
+		options.FindOneAndUpdate().
+			SetUpsert(true).
+			SetReturnDocument(options.After),
+	).Decode(&file)
+
+	if mongo.IsDuplicateKeyError(err) {
+		err = s.files.FindOne(
+			ctx,
+			filter,
+		).Decode(&file)
+	}
+
+	return file, err
+}
+
+func (s *Store) ListFiles(
+	ctx context.Context,
+	owner string,
+	messageID string,
+) ([]SavedFile, error) {
+
+	if owner == "" {
+		return nil, errors.New("owner is required")
+	}
+
+	filter := bson.M{
+		"owner": owner,
+	}
+
+	if messageID != "" {
+		filter["messageId"] = messageID
+	}
+
+	opts := options.Find().SetSort(bson.D{
+		{Key: "createdAt", Value: -1},
+		{Key: "id", Value: -1},
+	})
+
+	cursor, err := s.files.Find(
+		ctx,
+		filter,
+		opts,
+	)
+
 	if err != nil {
 		return nil, err
 	}
-	files := []SavedFile{}
-	for _, f := range doc.Files {
-		if messageID == "" || f.MessageID == messageID {
-			files = append(files, f)
-		}
+
+	defer cursor.Close(ctx)
+
+	files := make([]SavedFile, 0)
+
+	if err := cursor.All(ctx, &files); err != nil {
+		return nil, err
 	}
-	slices.SortFunc(files, func(a, b SavedFile) int {
-		return cmp.Or(cmp.Compare(b.Path, a.Path), b.CreatedAt.Compare(a.CreatedAt))
-	})
+
 	return files, nil
 }
 
-// File devuelve el registro de un archivo guardado.
-func (s *Store) File(ctx context.Context, account string, id int64) (SavedFile, error) {
-	doc, err := s.view(ctx, account)
+func (s *Store) GetFile(
+	ctx context.Context,
+	owner string,
+	id int64,
+) (SavedFile, error) {
+
+	var file SavedFile
+
+	if owner == "" || id <= 0 {
+		return file, ErrNotFound
+	}
+
+	err := s.files.FindOne(
+		ctx,
+		bson.M{
+			"owner": owner,
+			"id":    id,
+		},
+	).Decode(&file)
+
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return file, ErrNotFound
+	}
+
+	return file, err
+}
+
+func (s *Store) DeleteFile(
+	ctx context.Context,
+	owner string,
+	id int64,
+) error {
+
+	if owner == "" || id <= 0 {
+		return ErrNotFound
+	}
+
+	result, err := s.files.DeleteOne(
+		ctx,
+		bson.M{
+			"owner": owner,
+			"id":    id,
+		},
+	)
+
 	if err != nil {
-		return SavedFile{}, err
+		return err
 	}
-	for _, f := range doc.Files {
-		if f.ID == id {
-			return f, nil
-		}
+
+	if result.DeletedCount == 0 {
+		return ErrNotFound
 	}
-	return SavedFile{}, ErrNotFound
-}
 
-// DeleteFile borra el registro de un archivo y devuelve la ruta que tenía
-// en el bucket, para borrar también el objeto.
-func (s *Store) DeleteFile(ctx context.Context, account string, id int64) (string, error) {
-	var path string
-	err := s.update(ctx, account, func(doc *document) error {
-		i := slices.IndexFunc(doc.Files, func(f SavedFile) bool { return f.ID == id })
-		if i < 0 {
-			return ErrNotFound
-		}
-		path = doc.Files[i].Path
-		doc.Files = slices.Delete(doc.Files, i, i+1)
-		return nil
-	})
-	return path, err
-}
-
-// KeyTaken dice si un archivo de otro correo ya ocupa esa ruta del bucket.
-func (s *Store) KeyTaken(ctx context.Context, account, key, messageID string) (bool, error) {
-	doc, err := s.view(ctx, account)
-	if err != nil {
-		return false, err
-	}
-	return slices.ContainsFunc(doc.Files, func(f SavedFile) bool {
-		return f.Path == key && f.MessageID != messageID
-	}), nil
-}
-
-// Folders devuelve las carpetas que el usuario creó a mano.
-func (s *Store) Folders(ctx context.Context, account string) ([]string, error) {
-	doc, err := s.view(ctx, account)
-	if err != nil {
-		return nil, err
-	}
-	folders := slices.Clone(doc.Folders)
-	if folders == nil {
-		folders = []string{}
-	}
-	slices.Sort(folders)
-	return folders, nil
-}
-
-// AddFolder registra una carpeta creada por el usuario.
-func (s *Store) AddFolder(ctx context.Context, account, folder string) error {
-	return s.update(ctx, account, func(doc *document) error {
-		if !slices.Contains(doc.Folders, folder) {
-			doc.Folders = append(doc.Folders, folder)
-		}
-		return nil
-	})
-}
-
-// ErrNotEmpty indica que la carpeta todavía tiene archivos o carpetas dentro.
-var ErrNotEmpty = errors.New("folder not empty")
-
-// RemoveFolder borra una carpeta creada por el usuario, solo si está vacía.
-// `prefix` es la ruta completa de la carpeta en el bucket (cuenta/carpeta).
-func (s *Store) RemoveFolder(ctx context.Context, account, folder, prefix string) error {
-	return s.update(ctx, account, func(doc *document) error {
-		if slices.ContainsFunc(doc.Files, func(f SavedFile) bool { return strings.HasPrefix(f.Path, prefix+"/") }) ||
-			slices.ContainsFunc(doc.Folders, func(other string) bool { return strings.HasPrefix(other, folder+"/") }) {
-			return ErrNotEmpty
-		}
-		i := slices.Index(doc.Folders, folder)
-		if i < 0 {
-			return ErrNotFound
-		}
-		doc.Folders = slices.Delete(doc.Folders, i, i+1)
-		return nil
-	})
-}
-
-// MoveFile anota la nueva ruta de un archivo que ya se movió en el bucket.
-func (s *Store) MoveFile(ctx context.Context, account string, id int64, path string) (SavedFile, error) {
-	var moved SavedFile
-	err := s.update(ctx, account, func(doc *document) error {
-		i := slices.IndexFunc(doc.Files, func(f SavedFile) bool { return f.ID == id })
-		if i < 0 {
-			return ErrNotFound
-		}
-		doc.Files[i].Path = path
-		moved = doc.Files[i]
-		return nil
-	})
-	return moved, err
-}
-
-// PathTaken dice si otro archivo (distinto de `id`) ya ocupa esa ruta.
-func (s *Store) PathTaken(ctx context.Context, account, path string, id int64) (bool, error) {
-	doc, err := s.view(ctx, account)
-	if err != nil {
-		return false, err
-	}
-	return slices.ContainsFunc(doc.Files, func(f SavedFile) bool { return f.Path == path && f.ID != id }), nil
+	return nil
 }
