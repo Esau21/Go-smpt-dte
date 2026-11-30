@@ -15,87 +15,106 @@ import (
 )
 
 func runApp(ctx context.Context) error {
-	r := &router.Routes{}
 
-	origin, err := validations.RequiredEnv("PUBLIC_ORIGIN")
+	origin, err := validations.RequiredEnv(
+		"PUBLIC_ORIGIN",
+	)
+
 	if err != nil {
 		return err
 	}
 
-	afterLogin, err := validations.RequiredEnv("AFTER_LOGIN_PATH")
+	afterLogin, err := validations.RequiredEnv(
+		"AFTER_LOGIN_PATH",
+	)
+
 	if err != nil {
 		return err
 	}
 
 	// Proveedor de correo.
-	mailClient, err := mail.NewMail(origin, afterLogin)
+	mailClient, err := mail.NewMail(
+		origin,
+		afterLogin,
+	)
+
 	if err != nil {
 		return err
 	}
 
-	// MongoDB.
+	// MongoDB: única conexión.
 	database, err := db.NewDatabase(ctx)
+
 	if err != nil {
 		return err
 	}
 
-	// PostgreSQL.
-	var invoiceStore *store.Store
+	log.Println("MongoDB initialized")
 
-	if dsn, err := validations.RequiredEnv("DB_STRING"); err != nil {
-		log.Println("Warning: DB_STRING no configurado; las facturas quedan deshabilitadas")
-	} else if invoiceStore, err = store.Open(ctx, dsn); err != nil {
-		log.Println("Warning: base de datos no disponible:", err)
-		invoiceStore = nil
+	// Repositorio de facturas sobre MongoDB.
+	invoiceStore, err := store.Open(
+		ctx,
+		database.MongoDatabase(),
+	)
+
+	if err != nil {
+		return err
 	}
 
-	if invoiceStore != nil {
-		defer invoiceStore.Close()
-	}
-
-	// Handler de facturas.
-	invoiceHandlers := &invoices.Handlers{
-		Store: invoiceStore,
-		Mail:  mailClient,
-	}
+	log.Println("Invoice repository initialized")
 
 	// Cloud Storage.
-	if name, err := validations.RequiredEnv("FILES_BUCKET"); err != nil {
-		log.Println("Warning: FILES_BUCKET no configurado; los archivos se guardan en la base de datos")
-	} else if files, err := bucket.Open(ctx, name); err != nil {
-		log.Println("Warning: bucket no disponible:", err)
-	} else {
-		invoiceHandlers.Bucket = files
+	bucketName, err := validations.RequiredEnv(
+		"FILES_BUCKET",
+	)
+
+	if err != nil {
+		return err
 	}
 
-	// Handler de sincronización.
+	files, err := bucket.Open(
+		ctx,
+		bucketName,
+	)
+
+	if err != nil {
+		return err
+	}
+
+	log.Println(
+		"Cloud Storage initialized:",
+		bucketName,
+	)
+
+	// Facturas y documentos.
+	invoiceHandlers := &invoices.Handlers{
+		Store:  invoiceStore,
+		Mail:   mailClient,
+		Bucket: files,
+	}
+
+	// Sincronización.
+	syncService := mail_sync.NewService(
+		database,
+		files,
+		invoiceHandlers,
+	)
+
 	syncHandlers := &mail_sync.Handlers{
-		Mail: mailClient,
+		Service: syncService,
+		Mail:    mailClient,
 	}
 
-	// La sincronización requiere los tres almacenamientos.
-	if invoiceStore != nil &&
-		invoiceHandlers.Bucket != nil {
+	log.Println("Mail Sync Service initialized")
 
-		syncHandlers.Service = mail_sync.NewService(
-			database,
-			invoiceHandlers.Bucket,
-			invoiceHandlers,
-		)
-
-		log.Println("Mail Sync Service initialized")
-
-	} else {
-		log.Println("Warning: Mail Sync Service unavailable")
+	// Router.
+	r := &router.Routes{
+		Mail:     mailClient,
+		Database: database,
+		Invoices: invoiceHandlers,
+		Sync:     syncHandlers,
 	}
 
-	// Inyección de dependencias.
-	r.Mail = mailClient
-	r.Database = database
-	r.Invoices = invoiceHandlers
-	r.Sync = syncHandlers
-
-	// Configurar e iniciar el servidor.
 	r.Routes = r.SetupRouter()
 	r.Run()
 
@@ -103,6 +122,7 @@ func runApp(ctx context.Context) error {
 }
 
 func main() {
+
 	ctx := context.Background()
 
 	if err := runApp(ctx); err != nil {
