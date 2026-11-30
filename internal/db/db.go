@@ -7,6 +7,7 @@ import (
 	db_mongo "github.com/Esau21/Go-smpt-dte/internal/db/mongo"
 	"github.com/Esau21/Go-smpt-dte/internal/domain"
 	"github.com/Esau21/Go-smpt-dte/internal/validations"
+	"go.mongodb.org/mongo-driver/v2/mongo"
 )
 
 type IDatabase interface {
@@ -19,6 +20,7 @@ type IDatabase interface {
 	MarkScanned(ctx context.Context, owner string, messageID string, status domain.ScanStatus) error
 	Ping(ctx context.Context) error
 	UpsertMessage(ctx context.Context, message domain.Message) (bool, error)
+	MongoDatabase() *mongo.Database
 }
 
 var NewDatabase = func(ctx context.Context) (IDatabase, error) {
