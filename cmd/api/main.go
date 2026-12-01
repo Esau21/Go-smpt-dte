@@ -113,6 +113,11 @@ func runApp(ctx context.Context) error {
 		Database: database,
 		Invoices: invoiceHandlers,
 		Sync:     syncHandlers,
+		Messages: &mail_sync.MessageHandlers{
+			Messages: database,
+			Objects:  files,
+			Mail:     mailClient,
+		},
 	}
 
 	r.Routes = r.SetupRouter()
