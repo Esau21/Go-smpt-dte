@@ -8,6 +8,7 @@ import (
 	"github.com/Esau21/Go-smpt-dte/internal/db"
 	"github.com/Esau21/Go-smpt-dte/internal/invoices"
 	"github.com/Esau21/Go-smpt-dte/internal/mail"
+	"github.com/Esau21/Go-smpt-dte/internal/memory"
 	"github.com/Esau21/Go-smpt-dte/internal/router"
 	"github.com/Esau21/Go-smpt-dte/internal/store"
 	mail_sync "github.com/Esau21/Go-smpt-dte/internal/sync"
@@ -127,6 +128,8 @@ func runApp(ctx context.Context) error {
 }
 
 func main() {
+
+	memory.Limit()
 
 	ctx := context.Background()
 
