@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"github.com/Esau21/Go-smpt-dte/internal/dte"
@@ -17,7 +16,6 @@ import (
 	"github.com/Esau21/Go-smpt-dte/internal/store"
 	"github.com/Esau21/Go-smpt-dte/internal/validations"
 	"github.com/gin-gonic/gin"
-	"golang.org/x/sync/errgroup"
 )
 
 // Mailbox es lo que este paquete necesita del proveedor de correo.
@@ -42,7 +40,7 @@ type Handlers struct {
 	// Bucket es donde se guardan los archivos de "la nube"; nil si no hay
 	// bucket configurado (entonces quedan en la base de datos).
 	Bucket Files
-	Mail  Mailbox
+	Mail   Mailbox
 }
 
 // syncPage es cuántos correos se revisan por llamada a /sync.
@@ -65,82 +63,6 @@ func (h *Handlers) owner(c *gin.Context) (string, bool) {
 		return "", false
 	}
 	return account.Owner(), true
-}
-
-// Sync revisa una página de correos con .json adjunto y guarda los DTE
-// nuevos. El cliente la llama varias veces, pasando nextPageToken, hasta
-// que la respuesta trae done=true.
-func (h *Handlers) Sync(c *gin.Context) {
-	owner, ok := h.owner(c)
-	if !ok {
-		return
-	}
-	ctx := c.Request.Context()
-
-	ids, next, err := h.Mail.ListDTEMessages(c, c.Query("pageToken"), syncPage)
-	if err != nil {
-		status := h.Mail.ErrorStatus(err)
-		validations.Fail(c, status, http.StatusText(status))
-		return
-	}
-
-	known, err := h.Store.Known(ctx, owner, ids)
-	if err != nil {
-		validations.Fail(c, 500, "database_error")
-		return
-	}
-
-	var imported, skipped atomic.Int32
-	group, _ := errgroup.WithContext(ctx)
-	group.SetLimit(4)
-
-	for _, id := range ids {
-		if known[id] {
-			continue
-		}
-		group.Go(func() error {
-			message, err := h.Mail.FetchDTE(c, id)
-			if err != nil {
-				// Un correo borrado mientras se sincroniza no detiene el resto.
-				if h.Mail.ErrorStatus(err) == 404 {
-					return nil
-				}
-				return err
-			}
-
-			if invoice, ok := toInvoice(message); ok {
-				isNew, err := h.Store.Upsert(ctx, owner, invoice)
-				if err != nil {
-					return err
-				}
-				if isNew {
-					imported.Add(1)
-				}
-			} else {
-				skipped.Add(1)
-			}
-			return h.Store.MarkScanned(ctx, owner, id)
-		})
-	}
-
-	if err := group.Wait(); err != nil {
-		status := h.Mail.ErrorStatus(err)
-		validations.Fail(c, status, http.StatusText(status))
-		return
-	}
-
-	// Los correos vienen del más reciente al más antiguo: si toda la página
-	// ya estaba revisada, lo que sigue también lo está (salvo que se pida todo).
-	allKnown := len(ids) > 0 && len(known) == len(ids)
-	done := next == "" || (allKnown && c.Query("full") == "")
-
-	c.JSON(200, gin.H{
-		"scanned":       len(ids),
-		"imported":      imported.Load(),
-		"skipped":       skipped.Load(),
-		"nextPageToken": next,
-		"done":          done,
-	})
 }
 
 // toInvoice convierte el .json de un correo en una factura. Devuelve false
@@ -319,7 +241,8 @@ func (h *Handlers) Update(c *gin.Context) {
 }
 
 // Export descarga las facturas filtradas como Excel. kind=compras genera
-// el libro de compras; cualquier otro valor, el detalle completo.
+// el libro de compras; kind=ventas, el libro de ventas; cualquier otro
+// valor, el detalle completo.
 func (h *Handlers) Export(c *gin.Context) {
 	owner, ok := h.owner(c)
 	if !ok {
@@ -343,10 +266,22 @@ func (h *Handlers) Export(c *gin.Context) {
 		content []byte
 		name    string
 	)
-	if c.Query("kind") == "compras" {
+	switch c.Query("kind") {
+	case "compras":
 		content, err = purchasesBook(items, period)
 		name = "libro-de-compras"
-	} else {
+	case "ventas":
+		// Son ventas los documentos que emitió el dueño de la cuenta, que se
+		// deduce de a nombre de quién llegan sus facturas.
+		var taxpayer store.Taxpayer
+		taxpayer, err = h.Store.Taxpayer(c.Request.Context(), owner)
+		if err != nil {
+			validations.Fail(c, 500, "database_error")
+			return
+		}
+		content, err = salesBook(items, taxpayer, period)
+		name = "libro-de-ventas"
+	default:
 		content, err = detailBook(items, period)
 		name = "facturas"
 	}
