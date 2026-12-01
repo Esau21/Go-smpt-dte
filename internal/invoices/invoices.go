@@ -241,7 +241,8 @@ func (h *Handlers) Update(c *gin.Context) {
 }
 
 // Export descarga las facturas filtradas como Excel. kind=compras genera
-// el libro de compras; cualquier otro valor, el detalle completo.
+// el libro de compras; kind=ventas, el libro de ventas; cualquier otro
+// valor, el detalle completo.
 func (h *Handlers) Export(c *gin.Context) {
 	owner, ok := h.owner(c)
 	if !ok {
@@ -265,10 +266,22 @@ func (h *Handlers) Export(c *gin.Context) {
 		content []byte
 		name    string
 	)
-	if c.Query("kind") == "compras" {
+	switch c.Query("kind") {
+	case "compras":
 		content, err = purchasesBook(items, period)
 		name = "libro-de-compras"
-	} else {
+	case "ventas":
+		// Son ventas los documentos que emitió el dueño de la cuenta, que se
+		// deduce de a nombre de quién llegan sus facturas.
+		var taxpayer store.Taxpayer
+		taxpayer, err = h.Store.Taxpayer(c.Request.Context(), owner)
+		if err != nil {
+			validations.Fail(c, 500, "database_error")
+			return
+		}
+		content, err = salesBook(items, taxpayer, period)
+		name = "libro-de-ventas"
+	default:
 		content, err = detailBook(items, period)
 		name = "facturas"
 	}
