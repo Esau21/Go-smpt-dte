@@ -38,6 +38,14 @@ func (ro *Routes) MailRoutes(r *gin.Engine) {
 		routes.GET("/messages/:id/dte", ro.Mail.WithSession(ro.Mail.GetDTE))
 		routes.GET("/messages/:id/attachments/:index", ro.Mail.WithSession(ro.Mail.GetAttachment))
 		routes.POST("/sync", ro.Mail.WithSession(ro.Sync.Sync))
+		// Correos ya sincronizados: se leen de la base de datos y el bucket,
+		// sin consultar al proveedor de correo.
+		if ro.Messages != nil {
+			routes.GET("/synced", ro.Mail.WithSession(ro.Messages.List))
+			routes.GET("/synced/:id", ro.Mail.WithSession(ro.Messages.Get))
+			routes.GET("/synced/:id/dte", ro.Mail.WithSession(ro.Messages.DTE))
+			routes.GET("/synced/:id/attachments/:index", ro.Mail.WithSession(ro.Messages.Attachment))
+		}
 	}
 
 }

@@ -259,3 +259,68 @@ func detailBook(items []store.Invoice, period string) ([]byte, error) {
 	}
 	return finish(f)
 }
+
+var salesColumns = []column{
+	{"N°", 6, false, func(n int, _ store.Invoice) any { return n }},
+	{"Fecha de emisión", 13, false, func(_ int, i store.Invoice) any { return i.Fecha }},
+	{"Tipo de documento", 28, false, func(_ int, i store.Invoice) any { return tipoName(i.TipoDte) }},
+	{"Número de control", 34, false, func(_ int, i store.Invoice) any { return i.NumeroControl }},
+	{"Código de generación", 40, false, func(_ int, i store.Invoice) any { return i.CodigoGeneracion }},
+	{"Sello de recepción", 44, false, func(_ int, i store.Invoice) any { return i.Sello }},
+	{"NRC del cliente", 14, false, func(_ int, i store.Invoice) any { return i.ReceptorNRC }},
+	{"Documento del cliente", 18, false, func(_ int, i store.Invoice) any { return i.ReceptorDoc }},
+	{"Nombre del cliente", 42, false, func(_ int, i store.Invoice) any { return i.ReceptorNombre }},
+	{"Ventas exentas", 14, true, func(_ int, i store.Invoice) any { return signed(i, i.Exento) }},
+	{"Ventas no sujetas", 14, true, func(_ int, i store.Invoice) any { return signed(i, i.NoSujeto) }},
+	{"Ventas gravadas", 14, true, func(_ int, i store.Invoice) any { return signed(i, i.Gravado) }},
+	{"Débito fiscal (IVA)", 14, true, func(_ int, i store.Invoice) any { return signed(i, i.IVA) }},
+	{"IVA percibido", 13, true, func(_ int, i store.Invoice) any { return signed(i, i.IVAPercibido) }},
+	{"IVA retenido", 13, true, func(_ int, i store.Invoice) any { return signed(i, i.IVARetenido) }},
+	{"Total ventas", 14, true, func(_ int, i store.Invoice) any { return signed(i, i.Total) }},
+}
+
+// salesBook genera el libro de ventas: los documentos que emitió el dueño de
+// la cuenta. Una hoja lleva las ventas a contribuyentes (comprobantes de
+// crédito fiscal y sus notas de crédito y débito) y otra las ventas a
+// consumidor final (facturas, exportaciones y lo demás).
+func salesBook(items []store.Invoice, taxpayer store.Taxpayer, period string) ([]byte, error) {
+	var taxpayers, consumers []store.Invoice
+	for _, i := range items {
+		switch {
+		case !taxpayer.Issued(i):
+		case givesCredit(i.TipoDte):
+			taxpayers = append(taxpayers, i)
+		default:
+			consumers = append(consumers, i)
+		}
+	}
+
+	f := excelize.NewFile()
+	defer f.Close()
+
+	who := ""
+	if taxpayer.Nombre != "" {
+		who = " — " + taxpayer.Nombre
+		if taxpayer.NRC != "" {
+			who += " (NRC " + taxpayer.NRC + ")"
+		}
+	}
+	// Un libro vacío parece un error: se explica de dónde salen las ventas.
+	note := func(count int) string {
+		switch {
+		case taxpayer.Documento == "":
+			return "No se pudo identificar al contribuyente de esta cuenta: ninguna factura recibida trae el documento del receptor."
+		case count == 0:
+			return "No hay documentos emitidos por el contribuyente con documento " + taxpayer.Documento + " en este periodo. Solo aparecen aquí los DTE emitidos que están en el buzón."
+		}
+		return ""
+	}
+
+	if err := sheet(f, "Ventas a contribuyentes", "LIBRO DE VENTAS A CONTRIBUYENTES"+who, period, note(len(taxpayers)), salesColumns, taxpayers); err != nil {
+		return nil, err
+	}
+	if err := sheet(f, "Ventas a consumidor final", "LIBRO DE VENTAS A CONSUMIDOR FINAL"+who, period, note(len(consumers)), salesColumns, consumers); err != nil {
+		return nil, err
+	}
+	return finish(f)
+}

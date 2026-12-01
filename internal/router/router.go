@@ -19,6 +19,8 @@ type Routes struct {
 	Invoices *invoices.Handlers
 	Database db.IDatabase
 	Sync     *sync.Handlers
+	// Messages son los correos ya sincronizados, leídos de la base de datos.
+	Messages *sync.MessageHandlers
 }
 
 func (r *Routes) SetupRouter() *gin.Engine {
