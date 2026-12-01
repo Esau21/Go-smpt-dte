@@ -49,3 +49,18 @@ func TestCleanFolder(t *testing.T) {
 		t.Errorf("KeyIn raíz: %q", got)
 	}
 }
+
+func TestChunkSizeFitsTheContent(t *testing.T) {
+	cases := map[int]int{
+		0:             256 << 10,
+		30 << 10:      256 << 10,
+		256 << 10:     512 << 10,
+		(5 << 20) + 1: (5 << 20) + (256 << 10),
+		40 << 20:      16 << 20,
+	}
+	for size, want := range cases {
+		if got := chunkSize(size); got != want {
+			t.Errorf("chunkSize(%d) = %d, se esperaba %d", size, got, want)
+		}
+	}
+}

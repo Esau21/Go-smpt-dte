@@ -61,11 +61,28 @@ func (b *Bucket) Put(ctx context.Context, key string, content []byte, contentTyp
 
 	w := b.handle.Object(key).NewWriter(ctx)
 	w.ContentType = contentType
+	// Por defecto la librería reserva un búfer de 16 MB en cada subida, sin
+	// importar el tamaño del archivo. Una sincronización sube cientos de
+	// adjuntos de pocos KB, así que eso agota la memoria del servicio. El
+	// búfer se ajusta al contenido, que ya está completo en memoria.
+	w.ChunkSize = chunkSize(len(content))
 	if _, err := w.Write(content); err != nil {
 		_ = w.Close()
 		return err
 	}
 	return w.Close()
+}
+
+const (
+	chunkUnit = 256 << 10 // la librería trabaja en múltiplos de 256 KB
+	chunkMax  = 16 << 20  // el tamaño por defecto de la librería
+)
+
+// chunkSize devuelve el búfer de subida para un archivo de `size` bytes: lo
+// justo para que quepa entero, redondeado a 256 KB y sin pasar de 16 MB.
+func chunkSize(size int) int {
+	chunk := (size/chunkUnit + 1) * chunkUnit
+	return min(chunk, chunkMax)
 }
 
 // ErrNotFound indica que el objeto no está en el bucket.
